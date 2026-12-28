@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Digit Portrait: photographs made of numbers</title>
+<style>
+:root{color-scheme:dark;--ivory:#f3ead3;--dim:#8d8778;--line:#24221d;--bg:#000;--panel:#090908}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:var(--bg);color:var(--ivory);font:14px/1.4 Optima,Candara,"Segoe UI",sans-serif}
+body{display:grid;grid-template-columns:1fr 300px}
+#stage{position:relative;min-width:0;min-height:0;overflow:hidden}
+#view{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+aside{background:var(--panel);border-left:1px solid var(--line);padding:24px 20px;overflow:auto}
+h1{font:400 30px/1.05 "Iowan Old Style",Palatino,Georgia,serif;margin-bottom:8px}
+p{color:var(--dim)}
+button,.btn{font:inherit;color:var(--ivory);background:none;border:1px solid #4a463b;padding:10px 12px;cursor:pointer;text-align:center}
+.primary{background:var(--ivory);color:#000;border-color:var(--ivory)}
+button:disabled{opacity:.35;cursor:default}
+button:focus-visible,input:focus-visible,#file:focus-visible+label{outline:2px solid var(--ivory);outline-offset:3px}
+label.row{display:grid;grid-template-columns:1fr auto;margin-top:16px}
+output{color:var(--dim);font-variant-numeric:tabular-nums}
+input[type=range]{grid-column:1/-1;width:100%;accent-color:var(--ivory);height:28px}
+input[type=color]{width:40px;height:24px;border:0;background:none}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:20px}
+.grid .wide{grid-column:1/-1}
+#file{position:absolute;opacity:0;width:1px}
+#open{display:block;margin-top:18px}
+#empty{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:30px;gap:14px;cursor:pointer}
+#empty b{font:400 clamp(40px,8vw,88px)/1 "Iowan Old Style",Palatino,Georgia,serif}
+.drag #stage{outline:2px dashed var(--ivory);outline-offset:-14px}
+#hint{position:absolute;bottom:20px;left:0;right:0;text-align:center;pointer-events:none;opacity:0;transition:opacity .5s}
+#hint.on{opacity:.8}
+#stage::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 45%,transparent 55%,rgba(0,0,0,.6))}
+aside{background:linear-gradient(170deg,#14120d,#050504 45%)}
+h1{color:#e6d3a3;letter-spacing:.01em}
+button,.btn{border-radius:2px;transition:background .2s,border-color .2s}
+button:not(:disabled):hover,.btn:hover{border-color:#e6d3a3}
+.primary{background:linear-gradient(110deg,#f6ecd0,#cdb477);border-color:#cdb477}
+input[type=range],input[type=checkbox]{accent-color:#d9c48c}
+.present{grid-template-columns:1fr;grid-template-rows:1fr!important}
+.present aside{display:none}
+[hidden]{display:none!important}
+@media(max-width:760px){
+ body{grid-template-columns:1fr;grid-template-rows:58dvh 1fr}
+ aside{border-left:0;border-top:1px solid var(--line)}
+}
+</style>
+</head>
+<body>
+<main id="stage">
+ <canvas id="view" aria-label="Digit portrait preview. Drag to pan, scroll or pinch to zoom."></canvas>
+ <label id="empty" for="file"><b>0123456789</b><span>Choose a portrait, or drop one here.<br>It never leaves your device.</span></label>
+ <div id="hint">Double-tap or press Esc to leave presentation</div>
+</main>
+<aside>
+ <h1>Digit Portrait</h1>
+ <p>A photograph, rewritten in numbers.</p>
+ <input type="file" id="file" accept="image/*">
+ <label for="file" id="open" class="btn primary">Choose portrait</label>
+ <p id="status" role="status"></p>
+ <canvas id="pick" hidden aria-label="Tap the face to move the frame" style="width:100%;max-height:260px;object-fit:contain;margin-top:14px;touch-action:none;cursor:crosshair"></canvas>
+ <p>Tap or drag on the face to move the frame.</p>
+ <label class="row">Frame size <output></output><input type="range" id="frame" min="10" max="90" value="42"></label>
+ <label class="row">Density <output></output><input type="range" id="density" min="80" max="560" step="10" value="360"></label>
+ <label class="row">Digit size <output></output><input type="range" id="size" min="70" max="125" value="105"></label>
+ <label class="row">Contrast <output></output><input type="range" id="contrast" min="60" max="200" value="115"></label>
+ <label class="row">Brightness <output></output><input type="range" id="bright" min="50" max="170" value="110"></label>
+ <label class="row">Photo colour <output></output><input type="range" id="colour" min="0" max="100" value="0"></label>
+ <label class="row">Highlight glow <output></output><input type="range" id="glow" min="0" max="100" value="0"></label>
+ <label class="row">Number tint <input type="color" id="tint" value="#ded0c6"></label>
+ <label class="row">Slowly change digits <input type="checkbox" id="live"></label>
+ <label class="row">Subject only <input type="checkbox" id="solo" checked></label>
+ <label class="row">Background removal <output></output><input type="range" id="cut" min="0" max="120" value="0"></label>
+ <label class="row">Magnet effect <input type="checkbox" id="magnet" checked></label>
+ <div class="grid">
+  <button id="zin">Zoom in</button><button id="zout">Zoom out</button>
+  <button id="fit">Fit to screen</button><button id="present">Present</button>
+  <button id="replay" class="wide">Replay entrance</button>
+  <button id="save" class="wide primary" disabled>Download PNG</button>
+ </div>
+</aside>
+<script>
+const $=id=>document.getElementById(id), view=$('view'), vx=view.getContext('2d');
+const mk=(w=1,h=1)=>Object.assign(document.createElement('canvas'),{width:w,height:h});
+const RAMP='1742356908', RH=1.05, FONT='ui-monospace,Menlo,Consolas,monospace';
+const low=(navigator.deviceMemory||8)<=4||(navigator.hardwareConcurrency||8)<=4||matchMedia('(max-width:760px)').matches;
+const art=mk(), mask=mk(), tone=mk(), small=mk();
+let img, cols, rows, cw, ch, lum, rgb, alpha, digits, px, scale=1, ox=0, oy=0, queued=0, kept, off, pointer=null;
+const moving=new Set();
+let intro=null;
+
+function startIntro(){
+ if(!img||matchMedia('(prefers-reduced-motion:reduce)').matches)return draw();
+ const n=cols*rows, W=view.clientWidth, seed=new Float32Array(n*3);
+ for(let i=0;i<n;i++){
+  const x=i%cols, y=i/cols|0, left=Math.random()<(x<cols/2?.85:.15);
+  const from=left?-Math.random()*W*.7-30:W+Math.random()*W*.7+30;
+  seed[i*3]=(from-ox)/scale;                                   // start x
+  seed[i*3+1]=y*ch+(Math.random()-.5)*rows*ch*.45;             // start y
+  seed[i*3+2]=Math.hypot(x/cols-.5,y/rows-.4)*1100+Math.random()*700; // delay, centre first
+ }
+ intro={seed,t0:performance.now()};
+ moving.clear();off.fill(0);draw();
+}
+
+function paintIntro(){
+ const {seed,t0}=intro, now=performance.now()-t0;
+ let done=true;
+ vx.globalCompositeOperation='lighter';
+ const B=Math.ceil(Math.sqrt(alpha.length/(low?3500:8000)));
+ for(let gy=0;gy<rows;gy+=B)for(let gx=0;gx<cols;gx+=B){
+  const i=gy*cols+gx, bw=Math.min(B,cols-gx)*cw, bh=Math.min(B,rows-gy)*ch;
+  const t=(now-seed[i*3+2])/1700;
+  if(t<1)done=false;
+  if(t<=0)continue;
+  const e=t>=1?1:1-Math.pow(1-t,4), x=(i%cols)*cw, y=(i/cols|0)*ch;
+  const nx=seed[i*3]+(x-seed[i*3])*e;
+  const ny=seed[i*3+1]+(y-seed[i*3+1])*e+Math.sin(e*Math.PI)*((i%9)-4)*ch*2;
+  vx.globalAlpha=Math.min(1,t*3);
+  vx.drawImage(art,x,y,bw,bh,nx,ny,bw,bh);
+ }
+ vx.globalAlpha=1;vx.globalCompositeOperation='source-over';
+ if(done)intro=null;
+ draw();
+}
+
+$('density').value=low?220:360;
+const val=id=>+$(id).value;
+
+async function load(file){
+ if(!file)return;
+ const url=URL.createObjectURL(file), im=new Image();
+ im.src=url;
+ try{await im.decode()}catch{$('status').textContent='That file could not be read. Try a JPG, PNG or WebP image.';URL.revokeObjectURL(url);return}
+ URL.revokeObjectURL(url);
+ img=im; $('empty').hidden=true; $('save').disabled=false; $('status').textContent='';
+ findFace(); sample(); fit(); startIntro();
+}
+
+// Downscale in halving steps so fine detail averages cleanly
+function shrink(w,h,g){
+ let s=mk(Math.max(1,Math.round(g.sw)),Math.max(1,Math.round(g.sh))), sw=s.width, sh=s.height;
+ s.getContext('2d').drawImage(img,g.sx,g.sy,g.sw,g.sh,0,0,sw,sh);
+ const step=(nw,nh)=>{const c=mk(nw,nh),x=c.getContext('2d',{willReadFrequently:true});
+  x.imageSmoothingQuality='high';x.fillStyle='#000';x.fillRect(0,0,nw,nh);x.drawImage(s,0,0,nw,nh);s=c;sw=nw;sh=nh;return x};
+ while(sw>w*2&&sh>h*2)step(sw>>1,sh>>1);
+ return step(w,h).getImageData(0,0,w,h).data;
+}
+
+// The frame decides what is kept, so the face can never be erased as "background"
+const focus={x:.5,y:.4};
+function region(){
+ const W=img.naturalWidth,H=img.naturalHeight;
+ if(!$('solo').checked)return{sx:0,sy:0,sw:W,sh:H};
+ const rx=val('frame')/100*Math.min(W,H), ry=rx*1.35, fx=focus.x*W, fy=focus.y*H;
+ const sx=Math.max(0,fx-rx*1.1), sy=Math.max(0,fy-ry*1.1);
+ return{sx,sy,sw:Math.min(W,fx+rx*1.1)-sx,sh:Math.min(H,fy+ry*1.1)-sy,rx,ry,fx,fy};
+}
+
+// First guess: the largest skin-toned area, favouring the upper half
+function findFace(){
+ const W=img.naturalWidth,H=img.naturalHeight,k=120/Math.max(W,H),w=Math.max(1,W*k|0),h=Math.max(1,H*k|0);
+ const x=mk(w,h).getContext('2d',{willReadFrequently:true});x.drawImage(img,0,0,w,h);
+ const d=x.getImageData(0,0,w,h).data, skin=new Uint8Array(w*h);
+ for(let i=0;i<w*h;i++){
+  const r=d[i*4],g=d[i*4+1],b=d[i*4+2];
+  const cb=128-.169*r-.331*g+.5*b, cr=128+.5*r-.419*g-.081*b;
+  skin[i]=r>50&&cr>136&&cr<178&&cb>80&&cb<132;
+ }
+ let best=null;
+ for(let i=0;i<w*h;i++)if(skin[i]){
+  const q=[i];skin[i]=0;let a=w,b=0,top=h,bot=0;
+  for(let n=0;n<q.length;n++){
+   const j=q[n],px=j%w,py=j/w|0;a=Math.min(a,px);b=Math.max(b,px);top=Math.min(top,py);bot=Math.max(bot,py);
+   for(const m of[px?j-1:-1,px<w-1?j+1:-1,j-w,j+w])if(m>=0&&skin[m]){skin[m]=0;q.push(m)}
+  }
+  const score=q.length*(1.3-(top+bot)/2/h);
+  if(!best||score>best.score)best={score,a,b,top,bot,n:q.length};
+ }
+ let size=42;focus.x=.5;focus.y=.4;
+ if(best&&best.n>w*h*.008){
+  const bw=best.b-best.a+1, bh=Math.min(best.bot-best.top+1,bw*1.4);
+  focus.x=(best.a+best.b)/2/w;focus.y=(best.top+bh/2)/h;
+  size=Math.round(Math.max(12,Math.min(70,bw*.85/Math.min(w,h)*100)));
+ }
+ $('frame').value=size;$('frame').parentNode.querySelector('output').textContent=size;
+}
+
+function drawPick(){
+ const c=$('pick'),k=Math.min(1,520/img.naturalWidth);
+ c.width=img.naturalWidth*k;c.height=img.naturalHeight*k;c.hidden=!$('solo').checked;
+ const x=c.getContext('2d');x.drawImage(img,0,0,c.width,c.height);
+ const rx=val('frame')/100*Math.min(c.width,c.height);
+ x.strokeStyle='#ffd978';x.lineWidth=Math.max(2,c.width/130);x.beginPath();
+ x.ellipse(focus.x*c.width,focus.y*c.height,rx,rx*1.35,0,0,7);x.stroke();
+}
+
+// Soft oval mask; optional colour cleanup only touches its outer part
+function subject(g){
+ const n=cols*rows, keep=new Float32Array(n).fill(1);
+ if(!$('solo').checked)return keep;
+ const T=val('cut'), edge=[];
+ for(let i=0;i<n;i++){
+  const u=g.sx+(i%cols+.5)/cols*g.sw, v=g.sy+((i/cols|0)+.5)/rows*g.sh;
+  const d=Math.hypot((u-g.fx)/g.rx,(v-g.fy)/g.ry);
+  keep[i]=Math.max(0,Math.min(1,(1.1-d)/.2));
+  if(d>1&&d<1.15&&v<g.fy)edge.push([rgb[i*4],rgb[i*4+1],rgb[i*4+2],d]);
+ }
+ if(T)for(let i=0;i<n;i++){
+  const u=g.sx+(i%cols+.5)/cols*g.sw, v=g.sy+((i/cols|0)+.5)/rows*g.sh;
+  if(Math.hypot((u-g.fx)/g.rx,(v-g.fy)/g.ry)<.72)continue;
+  let like=0;
+  for(const c of edge)if(Math.hypot(rgb[i*4]-c[0],rgb[i*4+1]-c[1],rgb[i*4+2]-c[2])<T*.5)like++;
+  if(like>edge.length*.12)keep[i]=0;
+ }
+ return keep;
+}
+
+function sample(){
+ const g=region(), ratio=g.sh/g.sw;
+ drawPick();
+ cols=val('density'); rows=Math.max(1,Math.round(cols*ratio/RH));
+ if(rows>700){cols=Math.round(cols*700/rows);rows=700}
+ rgb=shrink(cols,rows,g);
+ const n=cols*rows, raw=new Float32Array(n), hist=new Uint32Array(256);
+ kept=subject(g); let total=0;
+ for(let i=0;i<n;i++){const j=i*4;raw[i]=.2126*rgb[j]+.7152*rgb[j+1]+.0722*rgb[j+2];if(kept[i]>.5){hist[raw[i]|0]++;total++}}
+ let lo=0,hi=255,a=0;
+ while(lo<254&&(a+=hist[lo])<total*.01)lo++;
+ a=0;while(hi>lo+1&&(a+=hist[hi])<total*.01)hi--;
+ lum=new Float32Array(n);
+ for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){
+  const i=y*cols+x;
+  const around=(raw[x?i-1:i]+raw[x<cols-1?i+1:i]+raw[y?i-cols:i]+raw[y<rows-1?i+cols:i])/4;
+  lum[i]=(raw[i]+(raw[i]-around)*.5-lo)/(hi-lo); // local sharpening keeps eyes and hair
+ }
+ alpha=new Float32Array(n); digits=new Uint8Array(n);
+ shade();
+ for(let i=0;i<n;i++)digits[i]=Math.random()*10|0;
+ const area=low?2e6:4e6;
+ cw=Math.max(5,Math.min(16,Math.floor(Math.sqrt(area/(cols*rows*RH))))); ch=Math.round(cw*RH);
+ paintMask(art,mask,cw,ch); compose(art,mask);
+ off=new Float32Array(n*4); moving.clear(); intro=null;
+}
+
+function shade(){
+ const c=val('contrast')/100, b=val('bright')/100, mix=val('colour')/100;
+ const t=$('tint').value.match(/\w\w/g).map(h=>parseInt(h,16));
+ tone.width=cols;tone.height=rows;
+ const x=tone.getContext('2d'); px=x.createImageData(cols,rows);
+ for(let i=0;i<cols*rows;i++){
+  const j=i*4;
+  let v=Math.max(0,Math.min(1,((lum[i]-.5)*c+.5)*b));
+  alpha[i]=Math.pow(v,1.2)*kept[i];
+  const max=Math.max(rgb[j],rgb[j+1],rgb[j+2],1);
+  for(let k=0;k<3;k++)px.data[j+k]=t[k]*(1-mix)+rgb[j+k]*255/max*mix;
+  px.data[j+3]=alpha[i]*255;
+ }
+ x.putImageData(px,0,0);
+}
+
+function atlas(w,h){
+ const c=mk(w*10,h),x=c.getContext('2d');
+ x.font=`700 ${w*1.45*val('size')/100}px ${FONT}`;x.textAlign='center';x.textBaseline='middle';x.fillStyle='#fff';
+ for(let d=0;d<10;d++){x.save();x.beginPath();x.rect(d*w,0,w,h);x.clip();x.fillText(d,d*w+w/2,h*.54);x.restore()}
+ return c;
+}
+
+function paintMask(out,m,w,h){
+ out.width=m.width=cols*w; out.height=m.height=rows*h;
+ const x=m.getContext('2d'), a=atlas(w,h);
+ for(let i=0;i<digits.length;i++)if(alpha[i]>.025)
+  x.drawImage(a,RAMP[digits[i]]*w,0,w,h,(i%cols)*w,(i/cols|0)*h,w,h);
+ m.atlas=a;
+}
+
+// Digits are a stencil: colour is poured only inside them, so no photo sits behind
+function compose(out,m){
+ const x=out.getContext('2d'), w=out.width, h=out.height;
+ x.globalCompositeOperation='source-over';x.clearRect(0,0,w,h);x.drawImage(m,0,0);
+ x.globalCompositeOperation='source-in';x.imageSmoothingEnabled=false;x.drawImage(tone,0,0,w,h);
+ const g=val('glow')/100;
+ if(g){
+  small.width=Math.ceil(w/5);small.height=Math.ceil(h/5);
+  small.getContext('2d').drawImage(out,0,0,small.width,small.height);
+  x.globalCompositeOperation='lighter';x.imageSmoothingEnabled=true;x.globalAlpha=g;
+  x.drawImage(small,0,0,w,h);x.globalAlpha=1;
+ }
+ x.globalCompositeOperation='destination-over';x.fillStyle='#000';x.fillRect(0,0,w,h);
+ x.globalCompositeOperation='source-over';
+}
+
+const draw=()=>{if(!queued)queued=requestAnimationFrame(paintView)};
+function physics(){
+ const R=Math.min(view.clientWidth,view.clientHeight)*.09/scale;
+ let mx=0,my=0;
+ if(pointer&&$('magnet').checked){
+  mx=(pointer.x-ox)/scale;my=(pointer.y-oy)/scale;
+  const x1=Math.min(cols-1,(mx+R)/cw|0), y1=Math.min(rows-1,(my+R)/ch|0);
+  for(let y=Math.max(0,(my-R)/ch|0);y<=y1;y++)for(let x=Math.max(0,(mx-R)/cw|0);x<=x1;x++){
+   const i=y*cols+x;
+   if(alpha[i]>.025&&Math.hypot((x+.5)*cw-mx,(y+.5)*ch-my)<R)moving.add(i);
+  }
+ }
+ let busy=false;
+ for(const i of moving){
+  const k=i*4, dx=(i%cols+.5)*cw-mx, dy=((i/cols|0)+.5)*ch-my, d=Math.hypot(dx,dy)||1;
+  const push=pointer&&$('magnet').checked&&d<R?(R-d)*(.8+(i%7)*.07)/d:0, tx=dx*push, ty=dy*push;
+  off[k+2]=(off[k+2]+(tx-off[k])*.09)*.82;off[k+3]=(off[k+3]+(ty-off[k+1])*.09)*.82;
+  off[k]+=off[k+2];off[k+1]+=off[k+3];
+  const moved=Math.abs(tx-off[k])+Math.abs(ty-off[k+1])+Math.abs(off[k+2])+Math.abs(off[k+3]);
+  if(moved>.4)busy=true;
+  else if(!push){off.fill(0,k,k+4);moving.delete(i)}
+ }
+ if(busy)draw();
+}
+function paintView(){
+ queued=0;
+ if(img&&!intro)physics();
+ const d=Math.min(devicePixelRatio||1,low?1:1.25), W=view.clientWidth, H=view.clientHeight;
+ if(view.width!==Math.round(W*d)||view.height!==Math.round(H*d)){view.width=Math.round(W*d);view.height=Math.round(H*d)}
+ vx.setTransform(1,0,0,1,0,0);vx.fillStyle=intro?'rgba(0,0,0,.45)':'#000';vx.fillRect(0,0,view.width,view.height);
+ if(!img)return;
+ vx.setTransform(d*scale,0,0,d*scale,d*ox,d*oy);
+ if(intro)return paintIntro();
+ if(cw*scale*d<=cw*1.25||cw*scale<16){vx.imageSmoothingQuality='medium';vx.drawImage(art,0,0);
+  for(const i of moving)vx.fillRect((i%cols)*cw,(i/cols|0)*ch,cw,ch);
+  vx.globalCompositeOperation='lighter';
+  for(const i of moving){const x=(i%cols)*cw,y=(i/cols|0)*ch;vx.drawImage(art,x,y,cw,ch,x+off[i*4],y+off[i*4+1],cw,ch)}
+  vx.globalCompositeOperation='source-over';return}
+ // Close up: redraw only the visible cells as vector text, so digits stay crisp
+ vx.font=`700 ${cw*1.45*val('size')/100}px ${FONT}`;vx.textAlign='center';vx.textBaseline='middle';
+ const x0=Math.max(0,Math.floor(-ox/scale/cw)), x1=Math.min(cols,Math.ceil((W-ox)/scale/cw));
+ const y0=Math.max(0,Math.floor(-oy/scale/ch)), y1=Math.min(rows,Math.ceil((H-oy)/scale/ch));
+ for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
+  const i=y*cols+x, j=i*4; if(alpha[i]<=.025)continue;
+  vx.fillStyle=`rgba(${px.data[j]},${px.data[j+1]},${px.data[j+2]},${alpha[i]})`;
+  vx.fillText(RAMP[digits[i]],x*cw+cw/2+off[j],y*ch+ch*.54+off[j+1]);
+ }
+}
+
+function fit(){
+ if(!img)return draw();
+ const W=view.clientWidth,H=view.clientHeight;
+ scale=Math.min(W/art.width,H/art.height)*.96;
+ ox=(W-art.width*scale)/2;oy=(H-art.height*scale)/2;draw();
+}
+function zoom(f,x=view.clientWidth/2,y=view.clientHeight/2){
+ if(!img)return;
+ const min=Math.min(view.clientWidth/art.width,view.clientHeight/art.height)*.5;
+ const s=Math.max(min,Math.min(90/cw,scale*f)), k=s/scale;
+ ox=x-(x-ox)*k;oy=y-(y-oy)*k;scale=s;draw();
+}
+
+const pts=new Map(); let lastTap=0;
+const local=e=>{const r=view.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}};
+view.onpointerdown=e=>{
+ view.setPointerCapture(e.pointerId);pts.set(e.pointerId,local(e));
+ pointer=pts.size===1?local(e):null;draw();
+ if(pts.size===1&&e.timeStamp-lastTap<300){
+  if(document.body.classList.contains('present'))present(false);else zoom(3,local(e).x,local(e).y);
+  lastTap=0;
+ }else lastTap=e.timeStamp;
+};
+view.onpointermove=e=>{
+ pointer=pts.size<2?local(e):null;draw();
+ if(!pts.has(e.pointerId))return;
+ const before=[...pts.values()], old=pts.get(e.pointerId), p=local(e);
+ pts.set(e.pointerId,p);
+ const after=[...pts.values()];
+ if(after.length===1){if(e.pointerType!=='mouse'&&$('magnet').checked)return;ox+=p.x-old.x;oy+=p.y-old.y;draw()}
+ else{
+  const mid=a=>({x:(a[0].x+a[1].x)/2,y:(a[0].y+a[1].y)/2}), dist=a=>Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y)||1;
+  const m=mid(after),n=mid(before);ox+=m.x-n.x;oy+=m.y-n.y;zoom(dist(after)/dist(before),m.x,m.y);
+ }
+};
+const release=e=>{pts.delete(e.pointerId);if(e.pointerType!=='mouse'){pointer=null;draw()}};
+view.onpointerup=view.onpointercancel=release;
+view.onpointerleave=()=>{pointer=null;draw()};
+view.addEventListener('wheel',e=>{e.preventDefault();const p=local(e);zoom(Math.exp(-e.deltaY*.0015),p.x,p.y)},{passive:false});
+
+let timer;
+function update(id){
+ $(id).parentNode.querySelector('output').textContent=val(id);
+ if(!img)return;
+ clearTimeout(timer);
+ timer=setTimeout(()=>{
+  const old=art.width;
+  if(['density','cut','frame'].includes(id)){sample();scale*=old/art.width}
+  else{shade();if(['size','contrast','bright'].includes(id))paintMask(art,mask,cw,ch);compose(art,mask)}
+  if(id==='frame')fit();else draw();
+ },['density','cut','frame'].includes(id)?150:40);
+}
+for(const id of['density','size','contrast','bright','colour','glow','cut','frame']){$(id).oninput=()=>update(id);update(id)}
+$('solo').onchange=()=>{if(img){$('status').textContent='';sample();fit()}};
+const pick=e=>{
+ if(!img)return;const c=$('pick'),r=c.getBoundingClientRect();
+ const k=Math.min(r.width/c.width,r.height/c.height), w=c.width*k, h=c.height*k;
+ focus.x=Math.max(0,Math.min(1,(e.clientX-r.left-(r.width-w)/2)/w));
+ focus.y=Math.max(0,Math.min(1,(e.clientY-r.top-(r.height-h)/2)/h));
+ drawPick();clearTimeout(timer);timer=setTimeout(()=>{sample();fit()},180);
+};
+$('pick').onpointerdown=e=>{$('pick').setPointerCapture(e.pointerId);pick(e)};
+$('pick').onpointermove=e=>{if(e.buttons)pick(e)};
+$('magnet').onchange=draw;
+$('tint').oninput=()=>{if(img){shade();compose(art,mask);draw()}};
+
+setInterval(()=>{
+ if(!img||intro||!$('live').checked||document.hidden||pts.size)return;
+ const x=mask.getContext('2d');
+ for(let n=digits.length*(low?.008:.015);n>0;n--){
+  const i=Math.random()*digits.length|0;if(alpha[i]<=.025)continue;
+  // Step to a neighbour of similar ink weight, anchored to the cell's brightness
+  digits[i]=Math.random()*10|0;
+  const cx=(i%cols)*cw, cy=(i/cols|0)*ch;
+  x.clearRect(cx,cy,cw,ch);x.drawImage(mask.atlas,RAMP[digits[i]]*cw,0,cw,ch,cx,cy,cw,ch);
+ }
+ compose(art,mask);draw();
+},low?700:350);
+
+$('file').onchange=e=>{load(e.target.files[0]);e.target.value=''};
+addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('drag')});
+addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('drag')});
+addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('drag');load(e.dataTransfer.files[0])});
+
+$('replay').onclick=()=>{fit();startIntro()};
+$('zin').onclick=()=>zoom(1.6);$('zout').onclick=()=>zoom(1/1.6);$('fit').onclick=fit;
+function present(on){
+ if(on===document.body.classList.contains('present'))return;
+ document.body.classList.toggle('present',on);
+ if(on){
+  document.documentElement.requestFullscreen?.().catch(()=>{});
+  $('hint').classList.add('on');setTimeout(()=>$('hint').classList.remove('on'),2500);
+ }else{$('hint').classList.remove('on');if(document.fullscreenElement)document.exitFullscreen()}
+}
+$('present').onclick=()=>present(true);
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement)present(false)});
+addEventListener('keydown',e=>{if(e.key==='Escape')present(false)});
+
+$('save').onclick=()=>{
+ $('status').textContent='Preparing PNG…';$('save').disabled=true;
+ setTimeout(()=>{
+  const w=Math.max(cw,Math.floor(Math.sqrt((low?11e6:30e6)/(cols*rows*RH)))), h=Math.round(w*RH);
+  const out=mk(), m=mk();
+  const done=blob=>{
+   $('save').disabled=false;
+   if(!blob){$('status').textContent='Not enough memory for the export. Lower the density and try again.';return}
+   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='digit-portrait.png';a.click();
+   setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+   $('status').textContent=`Downloaded ${out.width} × ${out.height} PNG.`;
+  };
+  try{paintMask(out,m,Math.min(w,28),Math.min(h,36));compose(out,m);out.toBlob(done,'image/png')}catch{done(null)}
+ },50);
+};
+
+new ResizeObserver(fit).observe($('stage'));
+</script>
+</body>
+</html>
