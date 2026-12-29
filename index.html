@@ -72,6 +72,7 @@ input[type=range],input[type=checkbox]{accent-color:#d9c48c}
  <label class="row">Slowly change digits <input type="checkbox" id="live"></label>
  <label class="row">Subject only <input type="checkbox" id="solo" checked></label>
  <label class="row">Background removal <output></output><input type="range" id="cut" min="0" max="120" value="0"></label>
+ <label class="row">Wave motion <output></output><input type="range" id="wave" min="0" max="100" value="35"></label>
  <label class="row">Magnet effect <input type="checkbox" id="magnet" checked></label>
  <div class="grid">
   <button id="zin">Zoom in</button><button id="zout">Zoom out</button>
@@ -88,17 +89,19 @@ const low=(navigator.deviceMemory||8)<=4||(navigator.hardwareConcurrency||8)<=4|
 const art=mk(), mask=mk(), tone=mk(), small=mk();
 let img, cols, rows, cw, ch, lum, rgb, alpha, digits, px, scale=1, ox=0, oy=0, queued=0, kept, off, pointer=null;
 const moving=new Set();
-let intro=null;
+let intro=null, lastWave=0;
+// Sideways sway at height y (art pixels); the ripple travels from bottom to top
+const wave=y=>val('wave')?Math.sin(y/art.height*10+performance.now()/650)*art.width*val('wave')*.00016:0;
+const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
 
 function startIntro(){
  if(!img||matchMedia('(prefers-reduced-motion:reduce)').matches)return draw();
- const n=cols*rows, W=view.clientWidth, seed=new Float32Array(n*3);
+ const n=cols*rows, H=view.clientHeight, seed=new Float32Array(n*3);
  for(let i=0;i<n;i++){
-  const x=i%cols, y=i/cols|0, left=Math.random()<(x<cols/2?.85:.15);
-  const from=left?-Math.random()*W*.7-30:W+Math.random()*W*.7+30;
-  seed[i*3]=(from-ox)/scale;                                   // start x
-  seed[i*3+1]=y*ch+(Math.random()-.5)*rows*ch*.45;             // start y
-  seed[i*3+2]=Math.hypot(x/cols-.5,y/rows-.4)*1100+Math.random()*700; // delay, centre first
+  const x=i%cols, y=i/cols|0;
+  seed[i*3]=x*cw+(Math.random()-.5)*cols*cw*.18;               // start x
+  seed[i*3+1]=(H+30+Math.random()*H*.8-oy)/scale;              // start y, below the screen
+  seed[i*3+2]=(1-y/rows)*1100+Math.random()*600;               // delay, chin first
  }
  intro={seed,t0:performance.now()};
  moving.clear();off.fill(0);draw();
@@ -115,8 +118,8 @@ function paintIntro(){
   if(t<1)done=false;
   if(t<=0)continue;
   const e=t>=1?1:1-Math.pow(1-t,4), x=(i%cols)*cw, y=(i/cols|0)*ch;
-  const nx=seed[i*3]+(x-seed[i*3])*e;
-  const ny=seed[i*3+1]+(y-seed[i*3+1])*e+Math.sin(e*Math.PI)*((i%9)-4)*ch*2;
+  const nx=seed[i*3]+(x-seed[i*3])*e+Math.sin(e*Math.PI)*((i%9)-4)*cw*2;
+  const ny=seed[i*3+1]+(y-seed[i*3+1])*e;
   vx.globalAlpha=Math.min(1,t*3);
   vx.drawImage(art,x,y,bw,bh,nx,ny,bw,bh);
  }
@@ -158,33 +161,10 @@ function region(){
  return{sx,sy,sw:Math.min(W,fx+rx*1.1)-sx,sh:Math.min(H,fy+ry*1.1)-sy,rx,ry,fx,fy};
 }
 
-// First guess: the largest skin-toned area, favouring the upper half
+// The frame always starts in the middle of the photo
 function findFace(){
- const W=img.naturalWidth,H=img.naturalHeight,k=120/Math.max(W,H),w=Math.max(1,W*k|0),h=Math.max(1,H*k|0);
- const x=mk(w,h).getContext('2d',{willReadFrequently:true});x.drawImage(img,0,0,w,h);
- const d=x.getImageData(0,0,w,h).data, skin=new Uint8Array(w*h);
- for(let i=0;i<w*h;i++){
-  const r=d[i*4],g=d[i*4+1],b=d[i*4+2];
-  const cb=128-.169*r-.331*g+.5*b, cr=128+.5*r-.419*g-.081*b;
-  skin[i]=r>50&&cr>136&&cr<178&&cb>80&&cb<132;
- }
- let best=null;
- for(let i=0;i<w*h;i++)if(skin[i]){
-  const q=[i];skin[i]=0;let a=w,b=0,top=h,bot=0;
-  for(let n=0;n<q.length;n++){
-   const j=q[n],px=j%w,py=j/w|0;a=Math.min(a,px);b=Math.max(b,px);top=Math.min(top,py);bot=Math.max(bot,py);
-   for(const m of[px?j-1:-1,px<w-1?j+1:-1,j-w,j+w])if(m>=0&&skin[m]){skin[m]=0;q.push(m)}
-  }
-  const score=q.length*(1.3-(top+bot)/2/h);
-  if(!best||score>best.score)best={score,a,b,top,bot,n:q.length};
- }
- let size=42;focus.x=.5;focus.y=.4;
- if(best&&best.n>w*h*.008){
-  const bw=best.b-best.a+1, bh=Math.min(best.bot-best.top+1,bw*1.4);
-  focus.x=(best.a+best.b)/2/w;focus.y=(best.top+bh/2)/h;
-  size=Math.round(Math.max(12,Math.min(70,bw*.85/Math.min(w,h)*100)));
- }
- $('frame').value=size;$('frame').parentNode.querySelector('output').textContent=size;
+ focus.x=focus.y=.5;
+ $('frame').value=42;$('frame').parentNode.querySelector('output').textContent=42;
 }
 
 function drawPick(){
@@ -323,11 +303,22 @@ function paintView(){
  vx.setTransform(1,0,0,1,0,0);vx.fillStyle=intro?'rgba(0,0,0,.45)':'#000';vx.fillRect(0,0,view.width,view.height);
  if(!img)return;
  vx.setTransform(d*scale,0,0,d*scale,d*ox,d*oy);
+ if(val('wave')){
+  const W=view.clientWidth,H=view.clientHeight,t=performance.now()/1000;
+  vx.setTransform(d,0,0,d,0,0);vx.fillStyle=$('tint').value;vx.textAlign='center';
+  for(let k=0;k<50;k++){
+   const speed=12+k%7*5, y=H+20-((t*speed+k*97)%(H+40)), x=(k*.618%1)*W+Math.sin(t+k)*8;
+   vx.globalAlpha=.1+k%5*.05;vx.font=`${8+k%4*2}px ${FONT}`;vx.fillText(k%10,x,y);
+  }
+  vx.globalAlpha=1;vx.fillStyle='#000';vx.setTransform(d*scale,0,0,d*scale,d*ox,d*oy);
+ }
  if(intro)return paintIntro();
- if(cw*scale*d<=cw*1.25||cw*scale<16){vx.imageSmoothingQuality='medium';vx.drawImage(art,0,0);
-  for(const i of moving)vx.fillRect((i%cols)*cw,(i/cols|0)*ch,cw,ch);
+ if(cw*scale*d<=cw*1.25||cw*scale<16){vx.imageSmoothingQuality='medium';const sh=Math.max(ch*2,Math.ceil(art.height/160));
+  if(!val('wave'))vx.drawImage(art,0,0);
+  else for(let y=0;y<art.height;y+=sh){const h=Math.min(sh+1,art.height-y);vx.drawImage(art,0,y,art.width,h,wave(y),y,art.width,h)}
+  for(const i of moving)vx.fillRect((i%cols)*cw+wave((i/cols|0)*ch),(i/cols|0)*ch,cw,ch);
   vx.globalCompositeOperation='lighter';
-  for(const i of moving){const x=(i%cols)*cw,y=(i/cols|0)*ch;vx.drawImage(art,x,y,cw,ch,x+off[i*4],y+off[i*4+1],cw,ch)}
+  for(const i of moving){const x=(i%cols)*cw,y=(i/cols|0)*ch;vx.drawImage(art,x,y,cw,ch,x+off[i*4]+wave(y),y+off[i*4+1],cw,ch)}
   vx.globalCompositeOperation='source-over';return}
  // Close up: redraw only the visible cells as vector text, so digits stay crisp
  vx.font=`700 ${cw*1.45*val('size')/100}px ${FONT}`;vx.textAlign='center';vx.textBaseline='middle';
@@ -336,7 +327,7 @@ function paintView(){
  for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
   const i=y*cols+x, j=i*4; if(alpha[i]<=.025)continue;
   vx.fillStyle=`rgba(${px.data[j]},${px.data[j+1]},${px.data[j+2]},${alpha[i]})`;
-  vx.fillText(RAMP[digits[i]],x*cw+cw/2+off[j],y*ch+ch*.54+off[j+1]);
+  vx.fillText(RAMP[digits[i]],x*cw+cw/2+off[j]+wave(y*ch),y*ch+ch*.54+off[j+1]);
  }
 }
 
@@ -404,6 +395,11 @@ const pick=e=>{
 $('pick').onpointerdown=e=>{$('pick').setPointerCapture(e.pointerId);pick(e)};
 $('pick').onpointermove=e=>{if(e.buttons)pick(e)};
 $('magnet').onchange=draw;
+if(still)$('wave').value=0;
+const showWave=()=>{$('wave').parentNode.querySelector('output').textContent=val('wave');draw()};
+$('wave').oninput=showWave;showWave();
+// About 30 frames a second keeps the motion smooth without straining the device
+(function float(t){if(img&&!intro&&val('wave')&&t-lastWave>32){lastWave=t;draw()}requestAnimationFrame(float)})(0);
 $('tint').oninput=()=>{if(img){shade();compose(art,mask);draw()}};
 
 setInterval(()=>{
